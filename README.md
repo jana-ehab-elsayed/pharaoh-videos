@@ -1,7 +1,9 @@
 # pharaoh-videos
 
 Turns a lesson script into a finished 1280x720 explainer video: Egyptian-Arabic voice, burned-in Arabic
-captions, portrait panel with a slow zoom, a title block, a section label, keyword lines and one quote card.
+captions, a picture that keeps moving (the portrait panel and the background both drift slowly, the
+direction alternating from scene to scene), a soft dim at every scene change, a title block, a section
+label, keyword lines and one quote card.
 It runs as a GitHub Actions workflow on a standard `ubuntu-latest` runner. No paid service, no Google account,
 no card, no secrets.
 
@@ -15,8 +17,11 @@ The pipeline here is the one that produced the sample lesson video (8:49, 14 sce
 2. `pipeline/build.py` joins the scene audio into one track with fixed gaps, turns the sentence timings into
    one-line captions (splitting on commas, stripping terminal punctuation), and writes the ASS subtitle file
    with the title block, section labels, keyword lines and the quote card.
-3. `pipeline/render.py` renders the mp4 with ffmpeg: background, portrait panel with the zoom, the ASS track
-   burned in, the audio track with a short fade at the end.
+3. `pipeline/render.py` renders the mp4 with ffmpeg: background, portrait panel with a slow camera move
+   (alternating in and out per scene), a short soft dim centred on each scene change, the ASS track burned
+   in, the audio track with a short fade at the end. Each scene is rendered for exactly its own share of the
+   narration, so the picture can never drift against the voice. A picture-on-picture crossfade is not used:
+   the same portrait is on screen in every scene, so crossfading two framings of it ghosts the face.
 
 ## Files
 
