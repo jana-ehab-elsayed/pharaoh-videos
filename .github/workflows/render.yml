@@ -1,0 +1,169 @@
+name: render-video
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenes_json:
+        description: "Optional scenes.json content (JSON array). Empty uses the file committed in the repo."
+        required: false
+        type: string
+      out_name:
+        description: "Output file name, without extension"
+        required: false
+        default: "video"
+        type: string
+      title:
+        description: "Lesson title shown on the site"
+        required: false
+        default: "درس مصوّر"
+        type: string
+      voice:
+        description: "edge-tts voice"
+        required: false
+        default: "ar-EG-ShakirNeural"
+        type: string
+      rate:
+        description: "edge-tts rate, e.g. -6%"
+        required: false
+        default: "-6%"
+        type: string
+  repository_dispatch:
+    types: [render_video]
+
+run-name: render [${{ inputs.out_name || github.event.client_payload.out_name || 'video' }}]
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Install python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Accept scenes from the dispatch payload
+        env:
+          SCENES_INPUT: ${{ inputs.scenes_json }}
+          SCENES_PAYLOAD: ${{ toJSON(github.event.client_payload.scenes) }}
+        run: |
+          python - <<'PY'
+          import json, os
+          for raw in (os.environ.get("SCENES_INPUT", "").strip(),
+                      os.environ.get("SCENES_PAYLOAD", "").strip()):
+              if not raw or raw == "null":
+                  continue
+              data = json.loads(raw)
+              if isinstance(data, dict) and "scenes" in data:
+                  data = data["scenes"]
+              with open("scenes.json", "w", encoding="utf-8") as fh:
+                  json.dump(data, fh, ensure_ascii=False, indent=1)
+              print("scenes.json written from the dispatch payload: %d scenes" % len(data))
+              break
+          else:
+              print("using the scenes.json committed in the repo")
+          PY
+
+      - name: Synthesize the voice track
+        env:
+          VOICE: ${{ inputs.voice || 'ar-EG-ShakirNeural' }}
+          RATE: ${{ inputs.rate || '-6%' }}
+        run: python pipeline/synth.py --scenes scenes.json --work work
+
+      - name: Build audio and captions
+        run: python pipeline/build.py --scenes scenes.json --work work
+
+      - name: Render the video
+        env:
+          OUT_NAME: ${{ inputs.out_name || github.event.client_payload.out_name || 'video' }}
+        run: python pipeline/render.py --work work --assets assets --out "out/${OUT_NAME}.mp4"
+
+      - name: Report the result
+        run: |
+          ls -l out
+          ffprobe -v error -show_entries format=duration,size -of default=nw=1 out/*.mp4
+
+      # A workflow artifact is not a public file: downloading one needs an authenticated
+      # Actions call. The release asset is what anyone can actually watch.
+      - name: Publish the video as a public release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLUG: ${{ inputs.out_name || github.event.client_payload.out_name || 'video' }}
+          TITLE: ${{ inputs.title || 'درس مصوّر' }}
+        run: |
+          set -euo pipefail
+          if gh release view "video-$SLUG" >/dev/null 2>&1; then
+            gh release upload "video-$SLUG" "out/$SLUG.mp4" --clobber
+          else
+            gh release create "video-$SLUG" "out/$SLUG.mp4" \
+              --title "$TITLE" \
+              --notes "أُنتج تلقائيًا من بوابة الفرعون الذكية: صوت عربي وشرح مكتوب على الشاشة." \
+              --latest=false
+          fi
+
+      - name: Add the video to the public list
+        env:
+          SLUG: ${{ inputs.out_name || github.event.client_payload.out_name || 'video' }}
+          TITLE: ${{ inputs.title || 'درس مصوّر' }}
+        run: |
+          python - <<'PY'
+          import datetime, json, os, subprocess
+
+          slug = os.environ["SLUG"]
+          title = os.environ["TITLE"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          probe = subprocess.run(
+              ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+               "-of", "csv=p=0", "out/%s.mp4" % slug],
+              capture_output=True, text=True, check=True)
+          duration = int(round(float(probe.stdout.strip())))
+
+          try:
+              with open("videos.json", encoding="utf-8") as fh:
+                  data = json.load(fh)
+              if not isinstance(data, list):
+                  data = []
+          except FileNotFoundError:
+              data = []
+
+          entry = {
+              "slug": slug,
+              "title": title,
+              "summary": "شرح الدرس كاملًا بصوت عربي والشرح مكتوب على الشاشة.",
+              "src": "https://github.com/%s/releases/download/video-%s/%s.mp4" % (repo, slug, slug),
+              "durationSeconds": duration,
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
+              "status": "published",
+          }
+          data = [item for item in data if item.get("slug") != slug]
+          data.insert(0, entry)
+          with open("videos.json", "w", encoding="utf-8") as fh:
+              json.dump(data, fh, ensure_ascii=False, indent=2)
+              fh.write("\n")
+          print("videos.json now lists %d videos" % len(data))
+          PY
+          git config user.name "pharaoh-videos"
+          git config user.email "actions@users.noreply.github.com"
+          git add videos.json
+          git commit -m "فيديو جديد: $SLUG" || echo "no change to commit"
+          git push
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video
+          path: out/*.mp4
+          if-no-files-found: error
+          retention-days: 14
