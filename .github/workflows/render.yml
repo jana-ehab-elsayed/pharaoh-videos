@@ -95,6 +95,25 @@ jobs:
           ls -l out
           ffprobe -v error -show_entries format=duration,size -of default=nw=1 out/*.mp4
 
+      # A poster is one frame from the video itself, so the page shows a picture instead of a
+      # black rectangle before the student presses play. Five percent in, at most three seconds,
+      # which lands on the title card without risking the very first frame being black.
+      - name: Take the poster frame
+        env:
+          SLUG: ${{ inputs.out_name || github.event.client_payload.out_name || 'video' }}
+        run: |
+          set -euo pipefail
+          mkdir -p assets/posters
+          DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "out/${SLUG}.mp4")
+          SS=$(awk -v d="$DUR" 'BEGIN { s = d * 0.05; if (s > 3) s = 3; printf "%.2f", s }')
+          ffmpeg -y -v error -ss "$SS" -i "out/${SLUG}.mp4" -frames:v 1 -q:v 3 "assets/posters/${SLUG}.jpg"
+          ls -l "assets/posters/${SLUG}.jpg"
+          git config user.name "pharaoh-videos"
+          git config user.email "actions@users.noreply.github.com"
+          git add "assets/posters/${SLUG}.jpg"
+          git commit -m "غلاف: ${SLUG}" || echo "no change to commit"
+          git push
+
       # A workflow artifact is not a public file: downloading one needs an authenticated
       # Actions call. The release asset is what anyone can actually watch.
       - name: Publish the video as a public release asset
@@ -144,6 +163,7 @@ jobs:
               "title": title,
               "summary": "شرح الدرس كاملًا بصوت عربي والشرح مكتوب على الشاشة.",
               "src": "https://github.com/%s/releases/download/video-%s/%s.mp4" % (repo, slug, slug),
+              "poster": "https://raw.githubusercontent.com/%s/main/assets/posters/%s.jpg" % (repo, slug),
               "durationSeconds": duration,
               "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
               "status": "published",
