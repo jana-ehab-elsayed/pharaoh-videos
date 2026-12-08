@@ -1,5 +1,14 @@
 [
   {
+    "slug": "test-pipeline-selftest",
+    "title": "اختبار خط الإنتاج",
+    "summary": "شرح الدرس كاملًا بصوت عربي والشرح مكتوب على الشاشة.",
+    "src": "https://github.com/jana-ehab-elsayed/pharaoh-videos/releases/download/video-test-pipeline-selftest/test-pipeline-selftest.mp4",
+    "durationSeconds": 529,
+    "publishedAt": "2026-12-08",
+    "status": "published"
+  },
+  {
     "slug": "economic-life-sample",
     "title": "مجالات الحياة الاقتصادية",
     "unit": "الوحدة الثانية: الحياة الاقتصادية",
